@@ -17,3 +17,6 @@ Thumbs.db
 .DS_Store
 *.log
 *.tmp
+
+# WorkBuddy 本地会话数据（不纳入版本控制）
+.workbuddy/
