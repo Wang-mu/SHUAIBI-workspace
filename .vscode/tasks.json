@@ -1,0 +1,64 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "ESP32: Build",
+            "type": "shell",
+            "command": "\"${workspaceFolder}\\Ports\\tools\\build.bat\"",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated"
+            }
+        },
+        {
+            "label": "ESP32: Flash",
+            "type": "shell",
+            "command": "\"${workspaceFolder}\\Ports\\tools\\flash.bat\"",
+            "args": [
+                "COM3"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated"
+            }
+        },
+        {
+            "label": "ESP32: Flash + Monitor",
+            "type": "shell",
+            "command": "\"${workspaceFolder}\\Ports\\tools\\flash.bat\"",
+            "args": [
+                "COM3",
+                "-Monitor"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated"
+            }
+        },
+        {
+            "label": "ESP32: Build + Flash",
+            "dependsOrder": "sequence",
+            "dependsOn": [
+                "ESP32: Build",
+                "ESP32: Flash"
+            ],
+            "problemMatcher": []
+        }
+    ]
+}

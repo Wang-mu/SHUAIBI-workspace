@@ -1,0 +1,55 @@
+# ==================== 基础风格 ====================
+BasedOnStyle: LLVM
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 100
+
+# ==================== 大括号风格 ====================
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterControlStatement: Always      # if/for/while/switch 的 { 换行
+  AfterFunction: true                # 函数的 { 换行
+  AfterClass: true                   # 类的 { 换行
+  AfterStruct: true                  # 结构体的 { 换行
+  AfterEnum: true                    # 枚举的 { 换行
+  BeforeElse: true                   # else 前换行
+  BeforeCatch: true                  # catch 前换行
+AllowShortIfStatementsOnASingleLine: false
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: false
+AllowShortFunctionsOnASingleLine: None
+
+# ==================== 注释对齐 ====================
+AlignTrailingComments: true          # 行尾注释对齐（多个连续行尾注释会垂直对齐）
+SpacesBeforeTrailingComments: 4      # 代码和行尾注释之间空4个空格
+
+# ==================== 连续对齐 ====================
+AlignConsecutiveAssignments: false   # 连续赋值不对齐（如 a=1; b=2; 保持自然间距）
+AlignConsecutiveDeclarations: false  # 连续声明不对齐（类型名长度不一，对齐反而不美）
+AlignConsecutiveMacros: true         # 连续宏定义对齐（宏通常简短，对齐后更清晰）
+
+# ==================== 函数参数、换行 ====================
+BinPackArguments: false              # 函数参数不打包（参数多时垂直排列）
+BinPackParameters: false             # 函数实参不打包（同上）
+IndentWrappedFunctionNames: true     # 换行的函数名缩进（增强可读性）
+BreakBeforeBinaryOperators: None     # 二元操作符换行位置（None=默认，操作符留在原行）
+
+# ==================== 指针/引用 ====================
+PointerAlignment: Right              # 指针符号靠右（int* ptr 而非 int *ptr）
+
+# ==================== Switch/Case 格式 ====================
+IndentCaseLabels: true              # case标签不缩进（与switch左对齐，突出分支）
+IndentCaseBlocks: true               # case体缩进（代码块层次清晰）
+
+# ==================== 构造函数初始化列表 ====================
+BreakConstructorInitializers: BeforeColon   # 冒号放在构造函数名下一行
+PackConstructorInitializers: Never          # 初始化列表永不打包（每个成员独占一行）
+ConstructorInitializerIndentWidth: 4        # 初始化列表缩进4空格
+
+# ==================== 数组初始化 ====================
+AlignArrayOfStructures: Left         # 数组结构体左对齐（每个元素独占一行）
+
+# ==================== 其它 ====================
+SortIncludes: false                  # 不自动排序头文件（避免破坏手动顺序）
+KeepEmptyLinesAtTheStartOfBlocks: false   # 删除代码块开头的空行（保持紧凑）
