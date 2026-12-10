@@ -1,22 +1,3 @@
-# 构建产物
-*.o
-*.elf
-*.bin
-*.hex
-*.map
-Debug/
-Release/
-
-# STM32CubeIDE / 编辑器
-.settings/
-*.launch
-.metadata/
-
-# 系统与临时文件
-Thumbs.db
-.DS_Store
-*.log
-*.tmp
-
-# WorkBuddy 本地会话数据（不纳入版本控制）
-.workbuddy/
+build/
+sdkconfig
+sdkconfig.old
