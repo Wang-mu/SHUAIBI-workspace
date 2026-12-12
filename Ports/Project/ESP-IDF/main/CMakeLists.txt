@@ -5,25 +5,30 @@
 set(TEMPLATE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../..")
 set(USER_ROOT     "${TEMPLATE_ROOT}/User")
 
-file(GLOB_RECURSE user_srcs "${USER_ROOT}/*.c")
+# IDF 计算组件依赖时会以脚本模式(-P)include 本文件，该模式不支持
+# CONFIGURE_DEPENDS；正常构建时启用它，让新增文件自动触发重新配置。
+if(CMAKE_SCRIPT_MODE_FILE)
+    file(GLOB_RECURSE user_srcs "${USER_ROOT}/*.c")
+    file(GLOB_RECURSE user_headers "${USER_ROOT}/*.h")
+else()
+    file(GLOB_RECURSE user_srcs    CONFIGURE_DEPENDS "${USER_ROOT}/*.c")
+    file(GLOB_RECURSE user_headers CONFIGURE_DEPENDS "${USER_ROOT}/*.h")
+endif()
+
+# 自动把每个含头文件的目录加入 include 路径。
+# 新增 .h 到 User/ 任意目录后，下次编译自动生效，无需手改本文件。
+set(user_include_dirs "")
+foreach(header ${user_headers})
+    get_filename_component(header_dir "${header}" DIRECTORY)
+    list(APPEND user_include_dirs "${header_dir}")
+endforeach()
+if(user_include_dirs)
+    list(REMOVE_DUPLICATES user_include_dirs)
+endif()
 
 idf_component_register(
     SRCS ${user_srcs}
-    INCLUDE_DIRS
-        "${USER_ROOT}/00_app"
-        "${USER_ROOT}/01_service"
-        "${USER_ROOT}/02_board"
-        "${USER_ROOT}/03_driver/encoder"
-        "${USER_ROOT}/03_driver/key"
-        "${USER_ROOT}/03_driver/led"
-        "${USER_ROOT}/03_driver/timer"
-        "${USER_ROOT}/03_driver/uart"
-        "${USER_ROOT}/03_driver/wifi_native"
-        "${USER_ROOT}/04_hal/hal_api"
-        "${USER_ROOT}/04_hal/impl_esp32"
-        "${USER_ROOT}/05_system"
-        "${USER_ROOT}/06_os/osal"
-        "${USER_ROOT}/07_components/logger/00_interface"
+    INCLUDE_DIRS ${user_include_dirs}
     REQUIRES
         freertos
         driver

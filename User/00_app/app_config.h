@@ -1,98 +1,39 @@
 #ifndef APP_CONFIG_H
 #define APP_CONFIG_H
 
-/* ============================ 应用配置（所有芯片共用） ============================
+/* ============================ 应用 / 板级配置 ============================
  *
- * 本文件只放应用层自己的参数。芯片/板级差异请放到：
- *   User/02_board/port_config.h   （编译参数、功能开关）
- *   User/02_board/board.h         （引脚、有效电平）
+ * 所有配置集中在本文件：应用参数与板子相关参数都在这里，改一处即可。
+ * 芯片底层适配放在 User/04_hal/impl_*，OS 适配放在 User/06_os/。
  *
- * 板级配置会先被包含；这里用 #ifndef，只提供默认值，板级文件可覆盖。
- * ============================================================================== */
+ * 新增外设驱动时，引脚映射（哪个 GPIO 接 LED/按键等）也加到本文件，
+ * 需要时 include 对应的 hal_api 头文件取 HAL_GPIO_PORT_DIRECT 等常量。
+ * ====================================================================== */
 
-#include "port_config.h"
-
-#ifndef APP_UART_BAUDRATE
-#define APP_UART_BAUDRATE           115200U
-#endif
-
-#ifndef APP_UART_IRQ_PREEMPTION
-#define APP_UART_IRQ_PREEMPTION     1U
-#endif
-
-#ifndef APP_UART_IRQ_SUB
-#define APP_UART_IRQ_SUB            1U
-#endif
-
-/* 外部 AT WiFi 模块（例如 STM32 + ESP8266）：默认关闭。 */
-#ifndef APP_WIFI_ENABLE
-#define APP_WIFI_ENABLE             0U
-#endif
-
-#ifndef APP_WIFI_BAUDRATE
-#define APP_WIFI_BAUDRATE           115200U
-#endif
-
-#ifndef APP_WIFI_IRQ_PREEMPTION
-#define APP_WIFI_IRQ_PREEMPTION     2U
-#endif
-
-#ifndef APP_WIFI_IRQ_SUB
-#define APP_WIFI_IRQ_SUB            0U
-#endif
-
-#ifndef APP_WIFI_COMMAND_TIMEOUT_MS
-#define APP_WIFI_COMMAND_TIMEOUT_MS 1000U
-#endif
-
-/* 芯片原生 WiFi（例如 ESP32 STA）：默认关闭。 */
-#ifndef APP_WIFI_NATIVE_ENABLE
-#define APP_WIFI_NATIVE_ENABLE      0U
-#endif
-
-#ifndef APP_WIFI_NATIVE_SSID
-#define APP_WIFI_NATIVE_SSID        "your-ssid"
-#endif
-
-#ifndef APP_WIFI_NATIVE_PASSWORD
-#define APP_WIFI_NATIVE_PASSWORD    "your-password"
-#endif
-
-#ifndef APP_ENCODER_ENABLE
-#define APP_ENCODER_ENABLE              1U
-#endif
-
-#ifndef APP_ENCODER_PPR
-#define APP_ENCODER_PPR                 100U
-#endif
-
-#ifndef APP_ENCODER_REPORT_PERIOD_MS
-#define APP_ENCODER_REPORT_PERIOD_MS    500U
-#endif
-
-#ifndef APP_ENCODER_IRQ_PREEMPTION
-#define APP_ENCODER_IRQ_PREEMPTION      2U
-#endif
-
-#ifndef APP_ENCODER_IRQ_SUB
-#define APP_ENCODER_IRQ_SUB             2U
-#endif
-
-#ifndef APP_KEY_ENABLE
-#define APP_KEY_ENABLE                  1U
-#endif
-
-#ifndef APP_KEY_DEBOUNCE_MS
-#define APP_KEY_DEBOUNCE_MS             20U
-#endif
-
+/* 心跳周期（毫秒）：骨架任务打印间隔。 */
 #ifndef APP_HEARTBEAT_PERIOD_MS
 #define APP_HEARTBEAT_PERIOD_MS         1000U
 #endif
 
-/* OSAL 任务栈单位由 OS/平台适配层决定：ESP-IDF 为字节，FreeRTOS 传统实现为字。 */
+/* OSAL 任务栈大小：ESP-IDF 单位为字节，传统 FreeRTOS 为字。 */
 #ifndef APP_TASK_STACK_SIZE
-#define APP_TASK_STACK_SIZE             256U
+#define APP_TASK_STACK_SIZE             4096U
+#endif
+
+/* ============================ 板级引脚映射 ============================
+ * 引脚宏在此集中定义。HAL_GPIO_PORT_DIRECT 等常量来自 hal_gpio.h，
+ * app.c 里已包含，无需在此重复 include。
+ * ====================================================================== */
+
+/* 板载 LED：ESP32-S3 DevKit 常见为 GPIO48，高电平点亮。
+ * 若灯不亮，改 BOARD_LED1_PIN 为你的板子实际引脚（如 2、8）再重新编译烧录。 */
+#define BOARD_LED1_PORT          HAL_GPIO_PORT_DIRECT
+#define BOARD_LED1_PIN           48U
+#define BOARD_LED1_ACTIVE_LEVEL  HAL_GPIO_LEVEL_HIGH
+
+/* LED 闪烁半周期（亮/灭各持续多久，毫秒）。 */
+#ifndef APP_LED_BLINK_MS
+#define APP_LED_BLINK_MS        500U
 #endif
 
 #endif

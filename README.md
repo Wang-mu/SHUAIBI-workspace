@@ -9,14 +9,8 @@ Template/
 ├─ User/                           # 所有项目代码
 │  ├─ 00_app/                      # main.c、业务入口、应用调度
 │  ├─ 01_service/                  # 服务层
-│  ├─ 02_board/                    # board.h、port_config.h
-│  ├─ 03_driver/                   # 通用驱动和芯片原生驱动
-│  │  ├─ encoder/
-│  │  ├─ key/
-│  │  ├─ led/
-│  │  ├─ timer/
-│  │  ├─ uart/
-│  │  └─ wifi_native/              # ESP32 原生 WiFi
+│  ├─ 02_board/                    # board.h（引脚映射占位）
+│  ├─ 03_driver/                   # 外设驱动层（空模板：目录保留，驱动模块已清空）
 │  ├─ 04_hal/
 │  │  ├─ hal_api/                  # HAL 公共接口
 │  │  └─ impl_esp32/               # ESP32 HAL 实现
@@ -40,6 +34,17 @@ Template/
 
 `User/00_app/main.c` 是唯一业务入口。`Ports/Project/ESP-IDF/main/` 只是 ESP-IDF 强制要求的组件目录，里面只有 `CMakeLists.txt`，不放第二份业务 `main.c`。
 
+## 空模板说明
+
+本工程已清理为**空工程模板**：分层框架全部保留（app / service / board / hal / system / osal / components / Ports），只删除了外设驱动模块。
+
+- 删除内容：`User/03_driver/` 下六个驱动（encoder、key、led、timer、uart、wifi_native）及 `app.c` 里调用它们的外设业务代码。
+- 保留骨架：`app.c` 只有启动流程和一个周期任务（初始化日志、注册并喂养看门狗、每秒打印心跳）。直接在 `app_init` / `app_task` 里加自己的业务即可。
+- 配置已集中：应用参数与板级参数统一放在 `app_config.h`，已删除 `port_config.h`（原仅 `APP_TASK_STACK_SIZE` 生效，已并入）；`board.h` 保留为引脚映射占位。外设开关（WIFI / ENCODER / KEY 等）已移除。
+- 恢复旧代码：驱动文件和外设业务都在 git 提交 `995907f` 里，需要时用 `git show 995907f:<文件路径>` 查看或 `git restore --source=995907f -- <路径>` 恢复。
+- 点灯自检程序（临时定位板载 LED 引脚用）已归档到 `D:\Projects\_归档\点灯测试_GPIO扫描_20261212`。
+- 板级引脚定义已并入 `app_config.h`，HAL 适配层保持原样；换板时按“分层边界”一节替换对应适配目录即可。
+
 ## 分层边界
 
 - `User/`：所有自己写的代码，包括应用、服务、驱动、板级配置、HAL 实现、OS 适配和公共组件。
@@ -52,7 +57,7 @@ Template/
 ## 新建实际项目
 
 1. 复制整个 `Template/` 到目标目录，并改成项目名，例如 `D:\Projects\MyProduct`。
-2. 修改 `User/02_board/board.h` 和 `User/02_board/port_config.h`，适配实际开发板。
+2. 修改 `User/00_app/app_config.h`，适配实际开发板的参数和引脚。
 3. 需要时把 `Ports/Project/ESP-IDF/CMakeLists.txt` 里的 `project(template)` 改成自己的项目名。
 4. 用 VS Code 打开项目根目录，或用 `IDF_v5.5.6_Powershell` 打开项目目录后编译。
 
