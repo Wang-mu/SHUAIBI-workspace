@@ -1,42 +1,27 @@
 #include "app.h"
 
 #include "app_config.h"
-#include "led.h"
 #include "log.h"
 #include "osal.h"
+#include "service_display.h"
+#include "service_selftest.h"
 #include "sys_init.h"
 
 #include <stddef.h>
 
-/* ========================== LED 闪烁 Demo ==========================
- * 分层示范：app 层只依赖 led 驱动接口；引脚配置在 app_config.h；
- * led 驱动经 HAL GPIO 操作硬件，完全不碰寄存器。
+/* ========================== 应用入口调度 ==========================
+ * 调用链：App -> Service -> Driver -> HAL
+ * app 只负责启动服务和调度，不直接包含驱动或 HAL 接口。
+ * 主循环只有一份：有系统时 osal_run 建任务，裸机时直接运行。
  * ================================================================== */
 
-static led_t s_led =
+static void app_halt(void)
 {
+    for (;;)
     {
-        { BOARD_LED1_PORT, BOARD_LED1_PIN },
-        BOARD_LED1_ACTIVE_LEVEL
     }
-};
-
-void app_init(void)
-{
-    log_init();
-
-    if (led_init(&s_led) != HAL_STATUS_OK)
-    {
-        log_error("APP: LED init failed (check BOARD_LED1_PIN)");
-        while (1)
-        {
-        }
-    }
-
-    log_info("APP: LED demo init OK, pin=%u", (unsigned)BOARD_LED1_PIN);
 }
 
-#if OSAL_USE_RTOS
 static void app_task(void *argument)
 {
     (void)argument;
@@ -45,36 +30,33 @@ static void app_task(void *argument)
 
     for (;;)
     {
+        uint32_t now_ms = osal_get_tick_ms();
+
         sys_watchdog_feed();
-
-        (void)led_toggle(&s_led);
-        log_info("APP: LED toggle, tick=%u", (unsigned)sys_get_tick());
-
-        osal_delay_ms(APP_LED_BLINK_MS);
+        service_selftest_process(now_ms);
+        service_display_process(now_ms);
+        osal_delay_ms(APP_SERVICE_POLL_MS);
     }
 }
-#endif
+
+void app_init(void)
+{
+    log_init();
+
+    if (service_selftest_init() != 0)
+    {
+        log_error("APP: selftest init failed");
+        app_halt();
+    }
+
+    if (service_display_init() != 0)
+    {
+        log_error("APP: display init failed");
+        app_halt();
+    }
+}
 
 void app_start(void)
 {
-#if OSAL_USE_RTOS
-    if (osal_task_create(NULL, "app", app_task, NULL,
-                         APP_TASK_STACK_SIZE, 2U) != OSAL_OK)
-    {
-        while (1)
-        {
-        }
-    }
-
-    osal_start_scheduler();
-#else
-    sys_watchdog_start();
-    for (;;)
-    {
-        sys_watchdog_feed();
-        (void)led_toggle(&s_led);
-        log_info("APP: LED toggle, tick=%u", (unsigned)sys_get_tick());
-        sys_delay_ms(APP_LED_BLINK_MS);
-    }
-#endif
+    osal_run(app_task, NULL, APP_TASK_STACK_SIZE, 2U);
 }

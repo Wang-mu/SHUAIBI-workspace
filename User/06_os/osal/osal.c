@@ -1,4 +1,5 @@
 #include "osal.h"
+
 #include <stddef.h>
 
 #if OSAL_USE_RTOS
@@ -12,7 +13,7 @@
 #include "semphr.h"
 #endif
 #else
-#include "sys_init.h"
+#include "hal_system.h"
 #endif
 
 void osal_init(void)
@@ -88,22 +89,36 @@ osal_status_t osal_mutex_unlock(void *mutex)
 
 osal_status_t osal_task_create(void **task,
                                const char *name,
-                               void (*entry)(void *),
+                               osal_entry_t entry,
                                void *arg,
-                               uint32_t stack_words,
+                               uint32_t stack_bytes,
                                uint32_t priority)
 {
     TaskHandle_t handle = NULL;
     BaseType_t result;
+    configSTACK_DEPTH_TYPE stack_depth;
 
     if (entry == NULL)
     {
         return OSAL_ERROR;
     }
 
+#if defined(ESP_PLATFORM)
+    /* ESP-IDF 的栈深度单位是字节。 */
+    stack_depth = (configSTACK_DEPTH_TYPE)stack_bytes;
+#else
+    /* 原生 FreeRTOS 的栈深度单位是 StackType_t（通常是 4 字节）。 */
+    stack_depth = (configSTACK_DEPTH_TYPE)(stack_bytes / sizeof(StackType_t));
+#endif
+
+    if (stack_depth == 0U)
+    {
+        stack_depth = 1U;
+    }
+
     result = xTaskCreate((TaskFunction_t)entry,
                          name,
-                         (configSTACK_DEPTH_TYPE)stack_words,
+                         stack_depth,
                          arg,
                          (UBaseType_t)priority,
                          &handle);
@@ -121,11 +136,28 @@ osal_status_t osal_task_create(void **task,
     return OSAL_OK;
 }
 
+void osal_run(osal_entry_t entry,
+              void *arg,
+              uint32_t stack_bytes,
+              uint32_t priority)
+{
+    if (osal_task_create(NULL, "app", entry, arg, stack_bytes, priority) != OSAL_OK)
+    {
+        /* 主任务创建失败，停在这里等待看门狗复位。 */
+        for (;;)
+        {
+        }
+    }
+
+#if !defined(ESP_PLATFORM)
+    vTaskStartScheduler();
+#endif
+}
+
 void osal_start_scheduler(void)
 {
-#if defined(ESP_PLATFORM)
+#if !defined(ESP_PLATFORM)
     /* ESP-IDF 启动时调度器已经在运行，app_main 本身就是一个任务。 */
-#else
     vTaskStartScheduler();
 #endif
 }
@@ -134,22 +166,26 @@ void osal_start_scheduler(void)
 
 uint32_t osal_get_tick_ms(void)
 {
-    return sys_get_tick();
+    return hal_get_tick();
 }
 
 void osal_delay_ms(uint32_t ms)
 {
-    sys_delay_ms(ms);
+    uint32_t start = hal_get_tick();
+
+    while ((uint32_t)(hal_get_tick() - start) < ms)
+    {
+    }
 }
 
 void osal_critical_enter(void)
 {
-    sys_critical_enter();
+    hal_irq_disable();
 }
 
 void osal_critical_exit(void)
 {
-    sys_critical_exit();
+    hal_irq_enable();
 }
 
 osal_status_t osal_mutex_create(void **mutex)
@@ -177,18 +213,39 @@ osal_status_t osal_mutex_unlock(void *mutex)
 
 osal_status_t osal_task_create(void **task,
                                const char *name,
-                               void (*entry)(void *),
+                               osal_entry_t entry,
                                void *arg,
-                               uint32_t stack_words,
+                               uint32_t stack_bytes,
                                uint32_t priority)
 {
     (void)task;
     (void)name;
     (void)entry;
     (void)arg;
-    (void)stack_words;
+    (void)stack_bytes;
     (void)priority;
     return OSAL_UNSUPPORTED;
+}
+
+void osal_run(osal_entry_t entry,
+              void *arg,
+              uint32_t stack_bytes,
+              uint32_t priority)
+{
+    (void)stack_bytes;
+    (void)priority;
+
+    if (entry == NULL)
+    {
+        return;
+    }
+
+    entry(arg);
+
+    /* entry 不应返回；与 RTOS 版保持一致的“不返回”语义。 */
+    for (;;)
+    {
+    }
 }
 
 void osal_start_scheduler(void)

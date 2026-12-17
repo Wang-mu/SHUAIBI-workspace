@@ -7,7 +7,8 @@
 /* ========================== 系统初始化 ==========================
  *
  * 只调用 HAL / OSAL 接口，不直接包含 stm32f10x.h 或操作寄存器。
- * 裸机模式初始化 1ms SysTick；RTOS 模式由 FreeRTOS 接管 SysTick。
+ * 是否使用 OS 只由 OSAL_USE_RTOS 决定；本文件不再复制裸机/RTOS
+ * 的延时和临界区实现，统一转给 OSAL。
  * ============================================================== */
 
 void sys_init(void)
@@ -29,24 +30,12 @@ void sys_init(void)
 
 uint32_t sys_get_tick(void)
 {
-#if OSAL_USE_RTOS
     return osal_get_tick_ms();
-#else
-    return hal_get_tick();
-#endif
 }
 
 void sys_delay_ms(uint32_t ms)
 {
-#if OSAL_USE_RTOS
     osal_delay_ms(ms);
-#else
-    uint32_t start = hal_get_tick();
-
-    while ((hal_get_tick() - start) < ms)
-    {
-    }
-#endif
 }
 
 void sys_watchdog_feed(void)
@@ -66,18 +55,10 @@ void sys_fault_indicator_register(sys_fault_indicator_t indicator)
 
 void sys_critical_enter(void)
 {
-#if OSAL_USE_RTOS
     osal_critical_enter();
-#else
-    hal_irq_disable();
-#endif
 }
 
 void sys_critical_exit(void)
 {
-#if OSAL_USE_RTOS
     osal_critical_exit();
-#else
-    hal_irq_enable();
-#endif
 }

@@ -1,11 +1,14 @@
 #ifndef OSAL_CONFIG_H
 #define OSAL_CONFIG_H
 
-/* OS 适配层负责提供 FreeRTOS 配置。
- * - ESP-IDF：FreeRTOS 固定可用，调度器在 app_main 之前已经启动。
- * - 其他芯片：由 User/06_os 下的适配代码提供 FreeRTOSConfig.h
- *   FREERTOS_ENABLED，最终仍由 OSAL_USE_RTOS 控制。
- */
+/* ============================ OSAL 配置 ============================
+ *
+ * “用不用系统”只在这里决定，应用、服务、驱动层都不出现这个宏。
+ * - ESP-IDF：FreeRTOS 固定存在，OSAL_USE_RTOS 固定为 1。
+ * - 其他端口：优先使用构建系统传入的 OSAL_USE_RTOS；
+ *   未传入时检测 FreeRTOSConfig.h：存在则按 FREERTOS_ENABLED 判断，
+ *   不存在则按裸机编译。
+ * ================================================================== */
 
 #if defined(ESP_PLATFORM)
 
@@ -13,14 +16,29 @@
 #define OSAL_USE_RTOS 1
 #endif
 
+#elif defined(OSAL_USE_RTOS)
+
+/* 构建系统已显式指定，保持原值。 */
+
+#elif defined(__has_include)
+
+#if __has_include("FreeRTOSConfig.h")
+#include "FreeRTOSConfig.h"
+#ifndef OSAL_USE_RTOS
+#ifdef FREERTOS_ENABLED
+#define OSAL_USE_RTOS FREERTOS_ENABLED
+#else
+#define OSAL_USE_RTOS 1
+#endif
+#endif
+#else
+#define OSAL_USE_RTOS 0
+#endif
+
 #else
 
-#include "FreeRTOSConfig.h"
-
-#ifndef OSAL_USE_RTOS
-#define OSAL_USE_RTOS FREERTOS_ENABLED
-#endif
+#define OSAL_USE_RTOS 0
 
 #endif
 
-#endif
+#endif /* OSAL_CONFIG_H */

@@ -27,6 +27,23 @@ uint32_t hal_get_tick(void)
     return (uint32_t)(esp_timer_get_time() / 1000ULL);
 }
 
+void hal_delay_ms(uint32_t ms)
+{
+    TickType_t ticks;
+
+    if (ms == 0U)
+    {
+        return;
+    }
+
+    ticks = pdMS_TO_TICKS(ms);
+    if (ticks == 0U)
+    {
+        ticks = 1U;
+    }
+    vTaskDelay(ticks);
+}
+
 void hal_irq_disable(void)
 {
     portDISABLE_INTERRUPTS();

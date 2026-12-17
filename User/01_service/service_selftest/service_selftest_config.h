@@ -1,0 +1,9 @@
+#ifndef SERVICE_SELFTEST_CONFIG_H
+#define SERVICE_SELFTEST_CONFIG_H
+
+/* 自检 LED 翻转周期（毫秒）：亮、灭各持续多久。 */
+#ifndef SERVICE_SELFTEST_BLINK_MS
+#define SERVICE_SELFTEST_BLINK_MS       500U
+#endif
+
+#endif /* SERVICE_SELFTEST_CONFIG_H */
