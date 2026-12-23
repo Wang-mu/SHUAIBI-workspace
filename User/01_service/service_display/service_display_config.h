@@ -1,33 +1,108 @@
 #ifndef SERVICE_DISPLAY_CONFIG_H
 #define SERVICE_DISPLAY_CONFIG_H
 
-/* 显示服务使用的背景色（RGB565）。 */
+#include <stdint.h>
+
+/* ========================= 屏幕显示服务配置 =========================
+ *
+ * 眼睛全部由图形 API 实时绘制，不使用图片、精灵图或帧切换。
+ * 尺寸参数以短边 240 像素为参考，初始化时按实际分辨率等比缩放。
+ * ==================================================================== */
+
+#define SERVICE_DISPLAY_RGB565(r, g, b)                                      \
+    ((uint16_t)((((uint16_t)(r) & 0xF8U) << 8) |                            \
+                (((uint16_t)(g) & 0xFCU) << 3) |                            \
+                (((uint16_t)(b) & 0xF8U) >> 3)))
+
+/* 参考短边长度：其他分辨率按 实际短边 / 本值 自动缩放。 */
+#ifndef SERVICE_DISPLAY_REFERENCE_SIZE
+#define SERVICE_DISPLAY_REFERENCE_SIZE          240
+#endif
+
+/* 背景色与黑色圆形脸部。 */
 #ifndef SERVICE_DISPLAY_BACKGROUND_COLOR
-#define SERVICE_DISPLAY_BACKGROUND_COLOR   0x0000U
+#define SERVICE_DISPLAY_BACKGROUND_COLOR        SERVICE_DISPLAY_RGB565(4, 7, 10)
+#endif
+#ifndef SERVICE_DISPLAY_FACE_COLOR
+#define SERVICE_DISPLAY_FACE_COLOR              SERVICE_DISPLAY_RGB565(0, 0, 0)
+#endif
+#ifndef SERVICE_DISPLAY_FACE_OUTER_COLOR
+#define SERVICE_DISPLAY_FACE_OUTER_COLOR        SERVICE_DISPLAY_RGB565(5, 15, 21)
+#endif
+#ifndef SERVICE_DISPLAY_FACE_RIM_COLOR
+#define SERVICE_DISPLAY_FACE_RIM_COLOR          SERVICE_DISPLAY_RGB565(9, 26, 34)
+#endif
+#ifndef SERVICE_DISPLAY_FACE_RADIUS_REF
+#define SERVICE_DISPLAY_FACE_RADIUS_REF         120
+#endif
+#ifndef SERVICE_DISPLAY_FACE_GLOW_WIDTH_REF
+#define SERVICE_DISPLAY_FACE_GLOW_WIDTH_REF     0
 #endif
 
-/* 眼睛图片的屏幕适配方式，默认等比完整居中显示。 */
-#ifndef SERVICE_DISPLAY_EYE_FIT
-#define SERVICE_DISPLAY_EYE_FIT            DISPLAY_FIT_CONTAIN
+/* 青蓝色圆角椭圆眼睛。 */
+#ifndef SERVICE_DISPLAY_EYE_CORE_COLOR
+#define SERVICE_DISPLAY_EYE_CORE_COLOR          SERVICE_DISPLAY_RGB565(35, 226, 244)
+#endif
+#ifndef SERVICE_DISPLAY_EYE_GLOW_COLOR
+#define SERVICE_DISPLAY_EYE_GLOW_COLOR          SERVICE_DISPLAY_RGB565(24, 192, 218)
+#endif
+#ifndef SERVICE_DISPLAY_EYE_RADIUS_X_REF
+#define SERVICE_DISPLAY_EYE_RADIUS_X_REF        49
+#endif
+#ifndef SERVICE_DISPLAY_EYE_RADIUS_Y_REF
+#define SERVICE_DISPLAY_EYE_RADIUS_Y_REF        74
+#endif
+#ifndef SERVICE_DISPLAY_EYE_OFFSET_X_REF
+#define SERVICE_DISPLAY_EYE_OFFSET_X_REF        60
+#endif
+#ifndef SERVICE_DISPLAY_EYE_OFFSET_Y_REF
+#define SERVICE_DISPLAY_EYE_OFFSET_Y_REF        0
+#endif
+#ifndef SERVICE_DISPLAY_EYE_GLOW_WIDTH_REF
+#define SERVICE_DISPLAY_EYE_GLOW_WIDTH_REF      8
 #endif
 
-/* 自动循环中普通眼和表情的保持时长（毫秒）。 */
-#ifndef SERVICE_DISPLAY_FRAME_MS
-#define SERVICE_DISPLAY_FRAME_MS          1200U
+/* 左右眼独立眨眼：每只眼有自己的间隔、时长和最小错开时间。 */
+#ifndef SERVICE_DISPLAY_EYE_BLINK_ENABLED
+#define SERVICE_DISPLAY_EYE_BLINK_ENABLED       1
+#endif
+#ifndef SERVICE_DISPLAY_BLINK_MIN_INTERVAL_MS
+#define SERVICE_DISPLAY_BLINK_MIN_INTERVAL_MS   1800U
+#endif
+#ifndef SERVICE_DISPLAY_BLINK_MAX_INTERVAL_MS
+#define SERVICE_DISPLAY_BLINK_MAX_INTERVAL_MS   5200U
+#endif
+#ifndef SERVICE_DISPLAY_BLINK_MIN_DURATION_MS
+#define SERVICE_DISPLAY_BLINK_MIN_DURATION_MS   170U
+#endif
+#ifndef SERVICE_DISPLAY_BLINK_MAX_DURATION_MS
+#define SERVICE_DISPLAY_BLINK_MAX_DURATION_MS   240U
+#endif
+#ifndef SERVICE_DISPLAY_BLINK_MIN_OPEN_PERMILLE
+#define SERVICE_DISPLAY_BLINK_MIN_OPEN_PERMILLE 70U
+#endif
+#ifndef SERVICE_DISPLAY_BLINK_CLOSE_PERCENT
+#define SERVICE_DISPLAY_BLINK_CLOSE_PERCENT     45U
+#endif
+#ifndef SERVICE_DISPLAY_BLINK_SEPARATION_MS
+#define SERVICE_DISPLAY_BLINK_SEPARATION_MS     450U
 #endif
 
-/* 眨眼半闭帧和闭合帧的保持时长（毫秒）。 */
-#ifndef SERVICE_DISPLAY_BLINK_HALF_MS
-#define SERVICE_DISPLAY_BLINK_HALF_MS     35U
+/* 左右眼独立小幅游移，模拟真实眼球的轻微扫视。 */
+#ifndef SERVICE_DISPLAY_EYE_DRIFT_ENABLED
+#define SERVICE_DISPLAY_EYE_DRIFT_ENABLED       1
 #endif
-
-#ifndef SERVICE_DISPLAY_BLINK_CLOSED_MS
-#define SERVICE_DISPLAY_BLINK_CLOSED_MS   55U
+#ifndef SERVICE_DISPLAY_DRIFT_MIN_INTERVAL_MS
+#define SERVICE_DISPLAY_DRIFT_MIN_INTERVAL_MS   1400U
 #endif
-
-/* 1：主循环自动播放眨眼和表情循环；0：只显示手动指定的表情。 */
-#ifndef SERVICE_DISPLAY_AUTO_CYCLE
-#define SERVICE_DISPLAY_AUTO_CYCLE        1
+#ifndef SERVICE_DISPLAY_DRIFT_MAX_INTERVAL_MS
+#define SERVICE_DISPLAY_DRIFT_MAX_INTERVAL_MS   3200U
+#endif
+#ifndef SERVICE_DISPLAY_DRIFT_X_REF
+#define SERVICE_DISPLAY_DRIFT_X_REF             2
+#endif
+#ifndef SERVICE_DISPLAY_DRIFT_Y_REF
+#define SERVICE_DISPLAY_DRIFT_Y_REF             2
 #endif
 
 #endif /* SERVICE_DISPLAY_CONFIG_H */

@@ -4,28 +4,16 @@
 #include "osal.h"
 #include "sys_config.h"
 
-/* ========================== 系统初始化 ==========================
- *
- * 只调用 HAL / OSAL 接口，不直接包含 stm32f10x.h 或操作寄存器。
- * 是否使用 OS 只由 OSAL_USE_RTOS 决定；本文件不再复制裸机/RTOS
- * 的延时和临界区实现，统一转给 OSAL。
- * ============================================================== */
+#include <stdlib.h>
 
 void sys_init(void)
 {
+    hal_system_init();
+    osal_init();
     if (hal_iwdg_init(SYS_IWDG_TIMEOUT_MS) != HAL_STATUS_OK)
     {
-        while (1)
-        {
-        }
+        abort();
     }
-
-#if OSAL_USE_RTOS
-    hal_nvic_init(4U);
-#else
-    hal_nvic_init(2U);
-    hal_systick_init();
-#endif
 }
 
 uint32_t sys_get_tick(void)
@@ -45,7 +33,10 @@ void sys_watchdog_feed(void)
 
 void sys_watchdog_start(void)
 {
-    (void)hal_iwdg_register_current_task();
+    if (hal_iwdg_register_current_task() != HAL_STATUS_OK)
+    {
+        abort();
+    }
 }
 
 void sys_fault_indicator_register(sys_fault_indicator_t indicator)

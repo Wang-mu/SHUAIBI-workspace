@@ -13,13 +13,9 @@
 
 static hal_systick_hook_t s_systick_hook;
 
-void hal_nvic_init(uint8_t priority_group)
+void hal_system_init(void)
 {
-    (void)priority_group;
-}
-
-void hal_systick_init(void)
-{
+    /* ESP-IDF 已在 app_main 前完成中断和时基初始化。 */
 }
 
 uint32_t hal_get_tick(void)
@@ -89,10 +85,11 @@ hal_status_t hal_iwdg_init(uint32_t timeout_ms)
 
 hal_status_t hal_iwdg_register_current_task(void)
 {
-    esp_err_t result = esp_task_wdt_add(NULL);
-
-    /* ESP_ERR_INVALID_ARG 表示当前任务已经注册过，可直接视为成功。 */
-    if (result != ESP_OK && result != ESP_ERR_INVALID_ARG)
+    if (esp_task_wdt_status(NULL) == ESP_OK)
+    {
+        return HAL_STATUS_OK;
+    }
+    if (esp_task_wdt_add(NULL) != ESP_OK)
     {
         return HAL_STATUS_ERROR;
     }

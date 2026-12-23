@@ -58,6 +58,18 @@ typedef struct
 
 typedef struct
 {
+    int32_t center_x;
+    int32_t center_y;
+    int32_t radius_x;
+    int32_t radius_y;
+    int32_t glow_width;        /**< 椭圆向外发光宽度（像素）；0 表示不发光 */
+    uint16_t core_color;       /**< 椭圆核心颜色（RGB565） */
+    uint16_t glow_color;       /**< 靠近椭圆边缘的发光颜色（RGB565） */
+    uint16_t background_color; /**< 发光渐隐到的背景色，同时填充外包围盒 */
+} display_glow_ellipse_t;
+
+typedef struct
+{
     lcd_config_t lcd;
 } display_config_t;
 
@@ -123,6 +135,52 @@ hal_status_t display_fill_rect(display_t *display,
                                int32_t width,
                                int32_t height,
                                uint16_t color);
+
+/**
+ * @brief 用 RGB565 颜色填充椭圆，自动裁剪到屏幕范围。
+ * @param display 已初始化的显示句柄。
+ * @param center_x 椭圆中心 X 坐标。
+ * @param center_y 椭圆中心 Y 坐标。
+ * @param radius_x 水平半径，必须大于 0。
+ * @param radius_y 垂直半径，必须大于 0。
+ * @param color RGB565 颜色值。
+ * @return HAL_STATUS_OK 成功；其他值见 hal_status_t。
+ */
+hal_status_t display_fill_ellipse(display_t *display,
+                                  int32_t center_x,
+                                  int32_t center_y,
+                                  int32_t radius_x,
+                                  int32_t radius_y,
+                                  uint16_t color);
+
+/**
+ * @brief 用 RGB565 颜色填充圆形，自动裁剪到屏幕范围。
+ * @param display 已初始化的显示句柄。
+ * @param center_x 圆心 X 坐标。
+ * @param center_y 圆心 Y 坐标。
+ * @param radius 半径，必须大于 0。
+ * @param color RGB565 颜色值。
+ * @return HAL_STATUS_OK 成功；其他值见 hal_status_t。
+ */
+hal_status_t display_fill_circle(display_t *display,
+                                 int32_t center_x,
+                                 int32_t center_y,
+                                 int32_t radius,
+                                 uint16_t color);
+
+/**
+ * @brief 绘制带平滑边缘和柔和向外发光的椭圆。
+ *
+ * 只写入椭圆及其发光范围的包围盒：包围盒内先以 background_color 为底，
+ * 再按到椭圆边缘的距离混合 glow_color 与 core_color。适合实时程序化绘制，
+ * 不需要图片素材或帧缓冲区；外包围盒超出屏幕的部分自动裁剪。
+ *
+ * @param display 已初始化的显示句柄。
+ * @param ellipse 柔光椭圆参数，不能为 NULL。
+ * @return HAL_STATUS_OK 成功；其他值见 hal_status_t。
+ */
+hal_status_t display_fill_glow_ellipse(display_t *display,
+                                       const display_glow_ellipse_t *ellipse);
 
 /**
  * @brief 以原始尺寸绘制图片，左上角位于 (x, y)，自动裁剪。

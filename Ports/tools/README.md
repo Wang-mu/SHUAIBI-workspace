@@ -51,6 +51,18 @@ build.bat
 当前 `after_build\01_copy_download.bat` 负责把最终固件复制到
 `Ports\Project\ESP-IDF\Down\`，替代原来写死在 `build.ps1` 里的复制逻辑。
 
+## VS Code 自动配置
+
+在仓库根目录打开 VS Code，按 `Ctrl+Shift+B` 或运行 `Ports\tools\build.bat`。
+编译成功后，`after_build\02_vscode.bat` 调用同目录的 `generate_vscode.py`，
+从 ESP-IDF 的 `project_description.json` 读取编译器，从 `compile_commands.json`
+读取编译参数，生成本机的 `.vscode/c_cpp_properties.json`。C/C++ 扩展按源文件
+使用编译数据库，独立打开的头文件可回退到首个 User C 文件的头文件路径和宏。
+
+生成文件由 Git 忽略，换电脑或换工具链后重新编译即可。脚本仅更新带有生成标记
+的单配置文件。要手动维护该文件，先修改配置的 `name`。生成失败只打印警告，
+不会改变固件编译结果。直接运行 `idf.py build` 不执行 BAT 后处理步骤。
+
 ## 为什么没有 before_compile（每个源文件编译前）
 
 STM32 用 Keil 时可以挂“每个源文件编译前”的 User 命令；ESP32 用

@@ -1,6 +1,7 @@
 #include "osal.h"
 
 #include <stddef.h>
+#include <stdlib.h>
 
 #if OSAL_USE_RTOS
 #if defined(ESP_PLATFORM)
@@ -33,7 +34,11 @@ uint32_t osal_get_tick_ms(void)
 
 void osal_delay_ms(uint32_t ms)
 {
-    vTaskDelay(pdMS_TO_TICKS(ms));
+    if (ms != 0U)
+    {
+        TickType_t ticks = pdMS_TO_TICKS(ms);
+        vTaskDelay(ticks == 0U ? 1U : ticks);
+    }
 }
 
 void osal_critical_enter(void)
@@ -143,10 +148,8 @@ void osal_run(osal_entry_t entry,
 {
     if (osal_task_create(NULL, "app", entry, arg, stack_bytes, priority) != OSAL_OK)
     {
-        /* 主任务创建失败，停在这里等待看门狗复位。 */
-        for (;;)
-        {
-        }
+        /* 此时任务看门狗尚未注册，交由平台故障处理。 */
+        abort();
     }
 
 #if !defined(ESP_PLATFORM)

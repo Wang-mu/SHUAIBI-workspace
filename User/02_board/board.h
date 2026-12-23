@@ -9,6 +9,8 @@
 
 #include "hal_gpio.h"
 #include "hal_spi.h"
+#include "hal_timer.h"
+#include "hal_uart.h"
 
 /* 板载 LED：ESP32-S3 DevKit 常见为 GPIO48，高电平点亮。 */
 #define BOARD_LED1_PORT          HAL_GPIO_PORT_DIRECT
@@ -96,6 +98,39 @@
 #else
 #define BOARD_LCD_MADCTL                0x00U
 #endif
+#endif
+
+/* ============================ 硬件定时器 ============================
+ * ESP-IDF 下 1ms 系统时基由 FreeRTOS tick 提供（CONFIG_FREERTOS_HZ=1000），
+ * 不再占用硬件定时器产生 tick。HAL_TIMER_1/2 留给需要独立周期或 us 级
+ * 确定性的外设（触发 ADC、PWM 同步等），由对应驱动按需使用。
+ * ==================================================================== */
+
+/* ============================ 应用业务串口 ============================
+ * 默认使用 UART1：TX=GPIO17，RX=GPIO18，115200 8N1。
+ * 接线（模块与开发板交叉）：
+ *   USB-TTL TXD -> GPIO18    USB-TTL RXD -> GPIO17    GND -> GND
+ * UART0（GPIO43/44）保留给日志和下载控制台，不要与业务串口混用。
+ * 实际接线不同时只需修改下面的引脚宏。
+ * ====================================================================== */
+
+#ifndef BOARD_UART_APP_ID
+#define BOARD_UART_APP_ID               HAL_UART_1
+#endif
+#ifndef BOARD_UART_APP_TX_PORT
+#define BOARD_UART_APP_TX_PORT          HAL_GPIO_PORT_DIRECT
+#endif
+#ifndef BOARD_UART_APP_TX_PIN
+#define BOARD_UART_APP_TX_PIN           17U
+#endif
+#ifndef BOARD_UART_APP_RX_PORT
+#define BOARD_UART_APP_RX_PORT          HAL_GPIO_PORT_DIRECT
+#endif
+#ifndef BOARD_UART_APP_RX_PIN
+#define BOARD_UART_APP_RX_PIN           18U
+#endif
+#ifndef BOARD_UART_APP_BAUDRATE
+#define BOARD_UART_APP_BAUDRATE         115200U
 #endif
 
 #endif

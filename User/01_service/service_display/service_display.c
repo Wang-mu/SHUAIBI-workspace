@@ -2,9 +2,11 @@
 
 #include "board.h"
 #include "display.h"
-#include "eye_images.h"
 #include "log.h"
 #include "service_display_config.h"
+
+#include <stddef.h>
+#include <string.h>
 
 #if BOARD_LCD_CONTROLLER == BOARD_LCD_CONTROLLER_ILI9341
 #define SERVICE_DISPLAY_LCD_CONTROLLER LCD_CONTROLLER_ILI9341
@@ -29,6 +31,46 @@
 #else
 #define SERVICE_DISPLAY_LCD_AUTO_FALLBACK LCD_CONTROLLER_ILI9341
 #endif
+
+#define SERVICE_DISPLAY_EYE_LEFT  0U
+#define SERVICE_DISPLAY_EYE_RIGHT 1U
+#define SERVICE_DISPLAY_EYE_COUNT 2U
+#define SERVICE_DISPLAY_RANDOM_SEED 0xE11A9B5DU
+
+typedef struct
+{
+    int32_t drift_x;
+    int32_t drift_y;
+    uint32_t next_drift_ms;
+    uint32_t next_blink_ms;
+    uint32_t blink_started_ms;
+    uint32_t blink_duration_ms;
+    uint32_t last_blink_started_ms;
+    uint8_t blinking;
+    uint8_t has_blinked;
+    int32_t drawn_center_x;
+    int32_t drawn_center_y;
+    int32_t drawn_radius_x;
+    int32_t drawn_radius_y;
+    int32_t drawn_glow_width;
+    uint8_t has_drawn;
+} service_display_eye_state_t;
+
+typedef struct
+{
+    int32_t short_side;
+    int32_t center_x;
+    int32_t center_y;
+    int32_t face_radius;
+    int32_t face_glow_width;
+    int32_t eye_radius_x;
+    int32_t eye_radius_y;
+    int32_t eye_glow_width;
+    int32_t eye_base_x[SERVICE_DISPLAY_EYE_COUNT];
+    int32_t eye_base_y[SERVICE_DISPLAY_EYE_COUNT];
+    int32_t drift_limit_x;
+    int32_t drift_limit_y;
+} service_display_layout_t;
 
 static const display_config_t s_display_config =
 {
@@ -73,117 +115,450 @@ static const display_config_t s_display_config =
 };
 
 static display_t s_display;
+static service_display_eye_state_t s_eyes[SERVICE_DISPLAY_EYE_COUNT];
+static service_display_layout_t s_layout;
+static uint32_t s_random_state;
 static uint8_t s_initialized;
-static uint32_t s_logged_expression;
+static uint8_t s_timing_started;
 
-#if SERVICE_DISPLAY_AUTO_CYCLE
-typedef struct
+static uint8_t service_display_time_reached(uint32_t now, uint32_t deadline)
 {
-    uint8_t expression;
+    return ((int32_t)(now - deadline) >= 0) ? 1U : 0U;
+}
+
+static uint32_t service_display_time_distance(uint32_t first, uint32_t second)
+{
+    uint32_t difference = first - second;
+
+    return ((int32_t)difference < 0) ? (0U - difference) : difference;
+}
+
+static uint32_t service_display_random_u32(void)
+{
+    uint32_t value = s_random_state;
+
+    value ^= value << 13;
+    value ^= value >> 17;
+    value ^= value << 5;
+    s_random_state = value;
+    return value;
+}
+
+static uint32_t service_display_random_range(uint32_t minimum, uint32_t maximum)
+{
+    if (maximum <= minimum)
+    {
+        return minimum;
+    }
+    return minimum + (service_display_random_u32() % (maximum - minimum + 1U));
+}
+
+static int32_t service_display_random_signed(int32_t limit)
+{
+    uint32_t span;
+
+    if (limit <= 0)
+    {
+        return 0;
+    }
+
+    span = (uint32_t)(limit * 2 + 1);
+    return (int32_t)(service_display_random_u32() % span) - limit;
+}
+
+static int32_t service_display_scale(int32_t reference, uint8_t keep_minimum)
+{
+    int64_t scaled = ((int64_t)reference * s_layout.short_side +
+                      (SERVICE_DISPLAY_REFERENCE_SIZE / 2)) /
+                     SERVICE_DISPLAY_REFERENCE_SIZE;
+
+    if (scaled < 0)
+    {
+        scaled = 0;
+    }
+    if ((keep_minimum != 0U) && (scaled < 1))
+    {
+        scaled = 1;
+    }
+    return (int32_t)scaled;
+}
+
+static int32_t service_display_abs_i32(int32_t value)
+{
+    return (value < 0) ? -value : value;
+}
+
+static void service_display_update_layout(uint16_t width, uint16_t height)
+{
+    int32_t short_side;
+    int32_t half_short;
+    int32_t safe_drift;
+
+    short_side = (width < height) ? (int32_t)width : (int32_t)height;
+    half_short = short_side / 2;
+    s_layout.short_side = short_side;
+    s_layout.center_x = (int32_t)width / 2;
+    s_layout.center_y = (int32_t)height / 2;
+
+    s_layout.face_radius = service_display_scale(SERVICE_DISPLAY_FACE_RADIUS_REF, 1U);
+    if (s_layout.face_radius > half_short)
+    {
+        s_layout.face_radius = half_short;
+    }
+    s_layout.face_glow_width = service_display_scale(SERVICE_DISPLAY_FACE_GLOW_WIDTH_REF, 0U);
+    if (s_layout.face_radius + s_layout.face_glow_width > half_short)
+    {
+        s_layout.face_glow_width = half_short - s_layout.face_radius;
+    }
+
+    s_layout.eye_radius_x = service_display_scale(SERVICE_DISPLAY_EYE_RADIUS_X_REF, 1U);
+    s_layout.eye_radius_y = service_display_scale(SERVICE_DISPLAY_EYE_RADIUS_Y_REF, 1U);
+    s_layout.eye_glow_width = service_display_scale(SERVICE_DISPLAY_EYE_GLOW_WIDTH_REF, 1U);
+    s_layout.eye_base_x[SERVICE_DISPLAY_EYE_LEFT] = s_layout.center_x -
+        service_display_scale(SERVICE_DISPLAY_EYE_OFFSET_X_REF, 1U);
+    s_layout.eye_base_x[SERVICE_DISPLAY_EYE_RIGHT] = s_layout.center_x +
+        service_display_scale(SERVICE_DISPLAY_EYE_OFFSET_X_REF, 1U);
+    s_layout.eye_base_y[SERVICE_DISPLAY_EYE_LEFT] = s_layout.center_y +
+        service_display_scale(SERVICE_DISPLAY_EYE_OFFSET_Y_REF, 0U);
+    s_layout.eye_base_y[SERVICE_DISPLAY_EYE_RIGHT] = s_layout.eye_base_y[SERVICE_DISPLAY_EYE_LEFT];
+
+    s_layout.drift_limit_x = service_display_scale(SERVICE_DISPLAY_DRIFT_X_REF, 0U);
+    safe_drift = service_display_scale(SERVICE_DISPLAY_EYE_OFFSET_X_REF, 1U) -
+                 s_layout.eye_radius_x - s_layout.eye_glow_width - 1;
+    if (safe_drift > s_layout.face_radius -
+                     service_display_scale(SERVICE_DISPLAY_EYE_OFFSET_X_REF, 1U) -
+                     s_layout.eye_radius_x - s_layout.eye_glow_width - 1)
+    {
+        safe_drift = s_layout.face_radius -
+                     service_display_scale(SERVICE_DISPLAY_EYE_OFFSET_X_REF, 1U) -
+                     s_layout.eye_radius_x - s_layout.eye_glow_width - 1;
+    }
+    if (safe_drift < 0)
+    {
+        safe_drift = 0;
+    }
+    if (s_layout.drift_limit_x > safe_drift)
+    {
+        s_layout.drift_limit_x = safe_drift;
+    }
+
+    s_layout.drift_limit_y = service_display_scale(SERVICE_DISPLAY_DRIFT_Y_REF, 0U);
+    safe_drift = s_layout.face_radius -
+                 service_display_abs_i32(service_display_scale(SERVICE_DISPLAY_EYE_OFFSET_Y_REF, 0U)) -
+                 s_layout.eye_radius_y - s_layout.eye_glow_width - 1;
+    if (safe_drift < 0)
+    {
+        safe_drift = 0;
+    }
+    if (s_layout.drift_limit_y > safe_drift)
+    {
+        s_layout.drift_limit_y = safe_drift;
+    }
+}
+
+static hal_status_t service_display_draw_face(void)
+{
+    int32_t outer_radius = s_layout.face_radius + s_layout.face_glow_width;
+    int32_t rim_radius = s_layout.face_radius + ((s_layout.face_glow_width + 1) / 2);
+    hal_status_t status;
+
+    status = display_clear(&s_display, SERVICE_DISPLAY_BACKGROUND_COLOR);
+    if (status != HAL_STATUS_OK)
+    {
+        return status;
+    }
+
+    status = display_fill_circle(&s_display, s_layout.center_x, s_layout.center_y,
+                                 outer_radius, SERVICE_DISPLAY_FACE_OUTER_COLOR);
+    if (status != HAL_STATUS_OK)
+    {
+        return status;
+    }
+
+    status = display_fill_circle(&s_display, s_layout.center_x, s_layout.center_y,
+                                 rim_radius, SERVICE_DISPLAY_FACE_RIM_COLOR);
+    if (status != HAL_STATUS_OK)
+    {
+        return status;
+    }
+
+    return display_fill_circle(&s_display, s_layout.center_x, s_layout.center_y,
+                               s_layout.face_radius, SERVICE_DISPLAY_FACE_COLOR);
+}
+
+static hal_status_t service_display_draw_eye(uint32_t index, uint32_t opening_permille)
+{
+    service_display_eye_state_t *eye = &s_eyes[index];
+    display_glow_ellipse_t ellipse;
+    int32_t radius_y;
+    int32_t glow_width;
+    hal_status_t status;
+
+    if (opening_permille > 1000U)
+    {
+        opening_permille = 1000U;
+    }
+
+    radius_y = (int32_t)(((int64_t)s_layout.eye_radius_y * (int32_t)opening_permille + 500) / 1000);
+    if (radius_y < 1)
+    {
+        radius_y = 1;
+    }
+    glow_width = (int32_t)(((int64_t)s_layout.eye_glow_width * (int32_t)opening_permille + 500) / 1000);
+    if ((s_layout.eye_glow_width > 0) && (glow_width < 1))
+    {
+        glow_width = 1;
+    }
+
+    ellipse.center_x = s_layout.eye_base_x[index] + eye->drift_x;
+    ellipse.center_y = s_layout.eye_base_y[index] + eye->drift_y;
+    ellipse.radius_x = s_layout.eye_radius_x;
+    ellipse.radius_y = radius_y;
+    ellipse.glow_width = glow_width;
+    ellipse.core_color = SERVICE_DISPLAY_EYE_CORE_COLOR;
+    ellipse.glow_color = SERVICE_DISPLAY_EYE_GLOW_COLOR;
+    ellipse.background_color = SERVICE_DISPLAY_FACE_COLOR;
+
+    if ((eye->has_drawn != 0U) &&
+        (eye->drawn_center_x == ellipse.center_x) &&
+        (eye->drawn_center_y == ellipse.center_y) &&
+        (eye->drawn_radius_x == ellipse.radius_x) &&
+        (eye->drawn_radius_y == ellipse.radius_y) &&
+        (eye->drawn_glow_width == ellipse.glow_width))
+    {
+        return HAL_STATUS_OK;
+    }
+
+    if (eye->has_drawn != 0U)
+    {
+        int32_t old_width = 2 * (eye->drawn_radius_x + eye->drawn_glow_width);
+        int32_t old_height = 2 * (eye->drawn_radius_y + eye->drawn_glow_width);
+
+        status = display_fill_rect(&s_display,
+                                   eye->drawn_center_x - eye->drawn_radius_x - eye->drawn_glow_width,
+                                   eye->drawn_center_y - eye->drawn_radius_y - eye->drawn_glow_width,
+                                   old_width,
+                                   old_height,
+                                   SERVICE_DISPLAY_FACE_COLOR);
+        if (status != HAL_STATUS_OK)
+        {
+            return status;
+        }
+    }
+
+    status = display_fill_glow_ellipse(&s_display, &ellipse);
+    if (status == HAL_STATUS_OK)
+    {
+        eye->drawn_center_x = ellipse.center_x;
+        eye->drawn_center_y = ellipse.center_y;
+        eye->drawn_radius_x = ellipse.radius_x;
+        eye->drawn_radius_y = ellipse.radius_y;
+        eye->drawn_glow_width = ellipse.glow_width;
+        eye->has_drawn = 1U;
+    }
+    return status;
+}
+
+static uint32_t service_display_smoothstep_permille(uint32_t value)
+{
+    uint64_t squared;
+
+    if (value >= 1000U)
+    {
+        return 1000U;
+    }
+
+    squared = (uint64_t)value * value;
+    return (uint32_t)((3000ULL * squared - 2ULL * squared * value) / 1000000ULL);
+}
+
+static uint32_t service_display_eye_opening(const service_display_eye_state_t *eye,
+                                            uint32_t now_ms)
+{
+    uint32_t elapsed_ms;
     uint32_t duration_ms;
-} eye_animation_step_t;
+    uint32_t close_duration_ms;
+    uint32_t progress;
+    uint32_t eased;
+    uint32_t min_open;
 
-static const eye_animation_step_t s_eye_animation[] =
+    if (eye->blinking == 0U)
+    {
+        return 1000U;
+    }
+
+    elapsed_ms = now_ms - eye->blink_started_ms;
+    duration_ms = eye->blink_duration_ms;
+    if (elapsed_ms >= duration_ms)
+    {
+        return 1000U;
+    }
+
+    min_open = SERVICE_DISPLAY_BLINK_MIN_OPEN_PERMILLE;
+    if (min_open > 1000U)
+    {
+        min_open = 1000U;
+    }
+
+    close_duration_ms = (duration_ms * SERVICE_DISPLAY_BLINK_CLOSE_PERCENT) / 100U;
+    if (close_duration_ms < 1U)
+    {
+        close_duration_ms = 1U;
+    }
+    if (close_duration_ms >= duration_ms)
+    {
+        close_duration_ms = duration_ms - 1U;
+    }
+
+    if (elapsed_ms < close_duration_ms)
+    {
+        progress = (elapsed_ms * 1000U) / close_duration_ms;
+        eased = service_display_smoothstep_permille(progress);
+        return 1000U - (((1000U - min_open) * eased) / 1000U);
+    }
+
+    progress = ((elapsed_ms - close_duration_ms) * 1000U) /
+               (duration_ms - close_duration_ms);
+    eased = service_display_smoothstep_permille(progress);
+    return min_open + (((1000U - min_open) * eased) / 1000U);
+}
+
+static uint32_t service_display_blink_conflict_until(const service_display_eye_state_t *other)
 {
-    { SERVICE_DISPLAY_EYE_NORMAL, SERVICE_DISPLAY_FRAME_MS },
-    { SERVICE_DISPLAY_EYE_HALF, SERVICE_DISPLAY_BLINK_HALF_MS },
-    { SERVICE_DISPLAY_EYE_CLOSED, SERVICE_DISPLAY_BLINK_CLOSED_MS },
-    { SERVICE_DISPLAY_EYE_HAPPY, SERVICE_DISPLAY_FRAME_MS },
-    { SERVICE_DISPLAY_EYE_HALF, SERVICE_DISPLAY_BLINK_HALF_MS },
-    { SERVICE_DISPLAY_EYE_CLOSED, SERVICE_DISPLAY_BLINK_CLOSED_MS },
-    { SERVICE_DISPLAY_EYE_NORMAL, SERVICE_DISPLAY_FRAME_MS },
-    { SERVICE_DISPLAY_EYE_HALF, SERVICE_DISPLAY_BLINK_HALF_MS },
-    { SERVICE_DISPLAY_EYE_CLOSED, SERVICE_DISPLAY_BLINK_CLOSED_MS },
-    { SERVICE_DISPLAY_EYE_SURPRISED, SERVICE_DISPLAY_FRAME_MS },
-    { SERVICE_DISPLAY_EYE_HALF, SERVICE_DISPLAY_BLINK_HALF_MS },
-    { SERVICE_DISPLAY_EYE_CLOSED, SERVICE_DISPLAY_BLINK_CLOSED_MS },
-    { SERVICE_DISPLAY_EYE_NORMAL, SERVICE_DISPLAY_FRAME_MS },
-    { SERVICE_DISPLAY_EYE_HALF, SERVICE_DISPLAY_BLINK_HALF_MS },
-    { SERVICE_DISPLAY_EYE_CLOSED, SERVICE_DISPLAY_BLINK_CLOSED_MS },
-    { SERVICE_DISPLAY_EYE_ANGRY, SERVICE_DISPLAY_FRAME_MS },
-    { SERVICE_DISPLAY_EYE_HALF, SERVICE_DISPLAY_BLINK_HALF_MS },
-    { SERVICE_DISPLAY_EYE_CLOSED, SERVICE_DISPLAY_BLINK_CLOSED_MS },
-    { SERVICE_DISPLAY_EYE_NORMAL, SERVICE_DISPLAY_FRAME_MS },
-    { SERVICE_DISPLAY_EYE_HALF, SERVICE_DISPLAY_BLINK_HALF_MS },
-    { SERVICE_DISPLAY_EYE_CLOSED, SERVICE_DISPLAY_BLINK_CLOSED_MS },
-    { SERVICE_DISPLAY_EYE_SLEEPY, SERVICE_DISPLAY_FRAME_MS },
-    { SERVICE_DISPLAY_EYE_HALF, SERVICE_DISPLAY_BLINK_HALF_MS },
-    { SERVICE_DISPLAY_EYE_CLOSED, SERVICE_DISPLAY_BLINK_CLOSED_MS },
-    { SERVICE_DISPLAY_EYE_NORMAL, SERVICE_DISPLAY_FRAME_MS },
-    { SERVICE_DISPLAY_EYE_HALF, SERVICE_DISPLAY_BLINK_HALF_MS },
-    { SERVICE_DISPLAY_EYE_CLOSED, SERVICE_DISPLAY_BLINK_CLOSED_MS },
-    { SERVICE_DISPLAY_EYE_HEART, SERVICE_DISPLAY_FRAME_MS },
-    { SERVICE_DISPLAY_EYE_HALF, SERVICE_DISPLAY_BLINK_HALF_MS },
-    { SERVICE_DISPLAY_EYE_CLOSED, SERVICE_DISPLAY_BLINK_CLOSED_MS }
-};
+    uint32_t until = 0U;
 
-#define SERVICE_DISPLAY_ANIMATION_COUNT \
-    ((uint32_t)(sizeof(s_eye_animation) / sizeof(s_eye_animation[0])))
+    if (other->has_blinked != 0U)
+    {
+        until = other->last_blink_started_ms + SERVICE_DISPLAY_BLINK_SEPARATION_MS;
+    }
+    if (other->blinking != 0U)
+    {
+        uint32_t other_end = other->blink_started_ms + other->blink_duration_ms;
 
-static uint32_t s_animation_index;
-static uint32_t s_frame_started_ms;
-static uint8_t s_cycle_timer_reset;
-#endif
+        if (service_display_time_reached(other_end, until) != 0U)
+        {
+            until = other_end;
+        }
+    }
+    return until;
+}
 
-static void log_eye_expression_change(uint32_t index)
+static void service_display_schedule_next_blink(uint32_t index, uint32_t base_ms, uint32_t now_ms)
 {
-    if ((index == s_logged_expression) ||
-        (index == (uint32_t)SERVICE_DISPLAY_EYE_HALF) ||
-        (index == (uint32_t)SERVICE_DISPLAY_EYE_CLOSED))
+    service_display_eye_state_t *eye = &s_eyes[index];
+    const service_display_eye_state_t *other = &s_eyes[1U - index];
+    uint32_t due_ms = base_ms + service_display_random_range(SERVICE_DISPLAY_BLINK_MIN_INTERVAL_MS,
+                                                              SERVICE_DISPLAY_BLINK_MAX_INTERVAL_MS);
+
+    if (other->blinking == 0U)
+    {
+        if (service_display_time_distance(due_ms, other->next_blink_ms) <
+            SERVICE_DISPLAY_BLINK_SEPARATION_MS)
+        {
+            uint32_t reference_ms = (service_display_time_reached(now_ms, other->next_blink_ms) != 0U)
+                                        ? now_ms
+                                        : other->next_blink_ms;
+
+            due_ms = reference_ms + SERVICE_DISPLAY_BLINK_SEPARATION_MS +
+                     service_display_random_range(0U, 250U);
+        }
+    }
+
+    eye->next_blink_ms = due_ms;
+}
+
+static void service_display_update_blink(uint32_t index, uint32_t now_ms)
+{
+#if SERVICE_DISPLAY_EYE_BLINK_ENABLED
+    service_display_eye_state_t *eye = &s_eyes[index];
+    const service_display_eye_state_t *other = &s_eyes[1U - index];
+    uint32_t conflict_until;
+
+    if (eye->blinking != 0U)
+    {
+        if (service_display_time_reached(now_ms, eye->blink_started_ms + eye->blink_duration_ms) != 0U)
+        {
+            eye->blinking = 0U;
+            service_display_schedule_next_blink(index, now_ms, now_ms);
+        }
+        return;
+    }
+
+    if (service_display_time_reached(now_ms, eye->next_blink_ms) == 0U)
     {
         return;
     }
 
-    s_logged_expression = index;
-    log_info("DISPLAY: eye shown, expression=%s (%u/%u), image=%ux%u",
-             g_eye_images[index].name,
-             (unsigned)(index + 1U),
-             (unsigned)g_eye_image_count,
-             (unsigned)EYE_IMAGE_WIDTH,
-             (unsigned)EYE_IMAGE_HEIGHT);
+    conflict_until = service_display_blink_conflict_until(other);
+    if (service_display_time_reached(now_ms, conflict_until) == 0U)
+    {
+        eye->next_blink_ms = conflict_until + service_display_random_range(0U, 120U);
+        return;
+    }
+
+    eye->blinking = 1U;
+    eye->blink_started_ms = now_ms;
+    eye->blink_duration_ms = service_display_random_range(SERVICE_DISPLAY_BLINK_MIN_DURATION_MS,
+                                                           SERVICE_DISPLAY_BLINK_MAX_DURATION_MS);
+    if (eye->blink_duration_ms < 2U)
+    {
+        eye->blink_duration_ms = 2U;
+    }
+    eye->last_blink_started_ms = now_ms;
+    eye->has_blinked = 1U;
+#else
+    (void)index;
+    (void)now_ms;
+#endif
 }
 
-static int draw_eye_expression(uint32_t index)
+static void service_display_update_drift(uint32_t index, uint32_t now_ms)
 {
-    image_t image;
-    display_draw_options_t options =
-    {
-        .x = 0,
-        .y = 0,
-        .fit = SERVICE_DISPLAY_EYE_FIT,
-        .has_background = 0U,
-        .background_color = SERVICE_DISPLAY_BACKGROUND_COLOR
-    };
-    hal_status_t status;
+#if SERVICE_DISPLAY_EYE_DRIFT_ENABLED
+    service_display_eye_state_t *eye = &s_eyes[index];
 
-    if (s_initialized == 0U)
+    if ((eye->blinking != 0U) ||
+        (service_display_time_reached(now_ms, eye->next_drift_ms) == 0U))
     {
-        return -1;
+        return;
     }
 
-    if ((index >= g_eye_image_count) || (index >= (uint32_t)SERVICE_DISPLAY_EYE_COUNT))
+    eye->drift_x = service_display_random_signed(s_layout.drift_limit_x);
+    eye->drift_y = service_display_random_signed(s_layout.drift_limit_y);
+    eye->next_drift_ms = now_ms + service_display_random_range(SERVICE_DISPLAY_DRIFT_MIN_INTERVAL_MS,
+                                                               SERVICE_DISPLAY_DRIFT_MAX_INTERVAL_MS);
+#else
+    (void)index;
+    (void)now_ms;
+#endif
+}
+
+static void service_display_start_timing(uint32_t now_ms)
+{
+    uint32_t index;
+
+    for (index = 0U; index < SERVICE_DISPLAY_EYE_COUNT; index++)
     {
-        log_error("DISPLAY: invalid eye expression index=%u", (unsigned)index);
-        return -1;
+        service_display_eye_state_t *eye = &s_eyes[index];
+
+        eye->blinking = 0U;
+        eye->has_blinked = 0U;
+        eye->next_blink_ms = now_ms + service_display_random_range(SERVICE_DISPLAY_BLINK_MIN_INTERVAL_MS,
+                                                                    SERVICE_DISPLAY_BLINK_MAX_INTERVAL_MS);
+        eye->next_drift_ms = now_ms + service_display_random_range(SERVICE_DISPLAY_DRIFT_MIN_INTERVAL_MS,
+                                                                    SERVICE_DISPLAY_DRIFT_MAX_INTERVAL_MS);
     }
 
-    image.pixels = g_eye_images[index].pixels;
-    image.width = EYE_IMAGE_WIDTH;
-    image.height = EYE_IMAGE_HEIGHT;
-    image.stride = 0U;
-    image.format = IMAGE_FORMAT_RGB565;
-    image.transparent_color = 0U;
-    image.has_transparent_color = 0U;
-
-    status = display_draw_image_ex(&s_display, &image, &options);
-    if (status != HAL_STATUS_OK)
+    if (service_display_time_distance(s_eyes[SERVICE_DISPLAY_EYE_LEFT].next_blink_ms,
+                                      s_eyes[SERVICE_DISPLAY_EYE_RIGHT].next_blink_ms) <
+        SERVICE_DISPLAY_BLINK_SEPARATION_MS)
     {
-        log_error("DISPLAY: draw eye failed, status=%d", (int)status);
-        return -1;
+        s_eyes[SERVICE_DISPLAY_EYE_RIGHT].next_blink_ms =
+            s_eyes[SERVICE_DISPLAY_EYE_LEFT].next_blink_ms + SERVICE_DISPLAY_BLINK_SEPARATION_MS +
+            service_display_random_range(0U, 300U);
     }
 
-    log_eye_expression_change(index);
-    return 0;
+    s_timing_started = 1U;
 }
 
 int service_display_init(void)
@@ -215,118 +590,107 @@ int service_display_init(void)
     if (status != HAL_STATUS_OK)
     {
         log_error("DISPLAY: get info failed, status=%d", (int)status);
+        (void)display_deinit(&s_display);
         return -1;
     }
+
+    memset(s_eyes, 0, sizeof(s_eyes));
+    s_random_state = SERVICE_DISPLAY_RANDOM_SEED;
+    s_timing_started = 0U;
+    service_display_update_layout(info.width, info.height);
+
+    status = service_display_draw_face();
+    if (status == HAL_STATUS_OK)
+    {
+        status = service_display_draw_eye(SERVICE_DISPLAY_EYE_LEFT, 1000U);
+    }
+    if (status == HAL_STATUS_OK)
+    {
+        status = service_display_draw_eye(SERVICE_DISPLAY_EYE_RIGHT, 1000U);
+    }
+    if (status != HAL_STATUS_OK)
+    {
+        log_error("DISPLAY: initial eye draw failed, status=%d", (int)status);
+        (void)display_deinit(&s_display);
+        return -1;
+    }
+
+    s_initialized = 1U;
 
     controller_id = ((uint32_t)info.controller_id[0] << 24) |
                     ((uint32_t)info.controller_id[1] << 16) |
                     ((uint32_t)info.controller_id[2] << 8) |
                     (uint32_t)info.controller_id[3];
-
-    log_info("DISPLAY: init OK, controller=%s (%s), id=0x%08X, %ux%u",
+    log_info("DISPLAY: init OK, controller=%s (%s), id=0x%08X, %ux%u, face=%dpx, eye=%dx%d, glow=%dpx",
              display_controller_name(info.controller),
              (info.controller_id_valid != 0U) ? "detected" : "default",
              (unsigned)controller_id,
              (unsigned)info.width,
-             (unsigned)info.height);
-
-    status = display_clear(&s_display, SERVICE_DISPLAY_BACKGROUND_COLOR);
-    if (status != HAL_STATUS_OK)
-    {
-        log_error("DISPLAY: clear failed, status=%d", (int)status);
-        return -1;
-    }
-
-    s_logged_expression = 0xFFFFFFFFU;
-    s_initialized = 1U;
-    if (service_display_show_eye() != 0)
-    {
-        s_initialized = 0U;
-        return -1;
-    }
-
+             (unsigned)info.height,
+             (int)s_layout.face_radius,
+             (int)(s_layout.eye_radius_x * 2),
+             (int)(s_layout.eye_radius_y * 2),
+             (int)s_layout.eye_glow_width);
     return 0;
 }
 
 int service_display_show_eye(void)
 {
-    return service_display_show_eye_expression(SERVICE_DISPLAY_EYE_NORMAL);
-}
+    uint32_t index;
+    hal_status_t status = HAL_STATUS_OK;
 
-int service_display_show_eye_expression(service_display_eye_t expression)
-{
-    uint32_t index = (uint32_t)expression;
-#if SERVICE_DISPLAY_AUTO_CYCLE
-    uint32_t frame_index;
-#endif
-
-    if (draw_eye_expression(index) != 0)
+    if (s_initialized == 0U)
     {
         return -1;
     }
 
-#if SERVICE_DISPLAY_AUTO_CYCLE
-    for (frame_index = 0U; frame_index < SERVICE_DISPLAY_ANIMATION_COUNT; frame_index++)
+    for (index = 0U; index < SERVICE_DISPLAY_EYE_COUNT; index++)
     {
-        if (s_eye_animation[frame_index].expression == (uint8_t)index)
+        service_display_eye_state_t *eye = &s_eyes[index];
+
+        eye->drift_x = 0;
+        eye->drift_y = 0;
+        eye->blinking = 0U;
+        eye->has_blinked = 0U;
+        eye->next_blink_ms = 0U;
+        eye->next_drift_ms = 0U;
+
+        status = service_display_draw_eye(index, 1000U);
+        if (status != HAL_STATUS_OK)
         {
-            s_animation_index = frame_index;
-            break;
+            return -1;
         }
     }
-    s_cycle_timer_reset = 1U;
-#endif
+
+    s_timing_started = 0U;
     return 0;
 }
 
 void service_display_process(uint32_t now_ms)
 {
+    uint32_t index;
+
     if (s_initialized == 0U)
     {
         return;
     }
 
-#if SERVICE_DISPLAY_AUTO_CYCLE
-    if (s_cycle_timer_reset != 0U)
+    if (s_timing_started == 0U)
     {
-        s_frame_started_ms = now_ms;
-        s_cycle_timer_reset = 0U;
+        service_display_start_timing(now_ms);
         return;
     }
 
-    if ((uint32_t)(now_ms - s_frame_started_ms) >=
-        s_eye_animation[s_animation_index].duration_ms)
+    for (index = 0U; index < SERVICE_DISPLAY_EYE_COUNT; index++)
     {
-        uint32_t next_index = s_animation_index + 1U;
-
-        if (next_index >= SERVICE_DISPLAY_ANIMATION_COUNT)
-        {
-            next_index = 0U;
-        }
-
-        s_frame_started_ms = now_ms;
-        if (draw_eye_expression(s_eye_animation[next_index].expression) == 0)
-        {
-            s_animation_index = next_index;
-        }
+        service_display_update_blink(index, now_ms);
+        service_display_update_drift(index, now_ms);
     }
-#else
-    (void)now_ms;
-#endif
-}
 
-uint32_t service_display_eye_count(void)
-{
-    return g_eye_image_count;
-}
-
-const char *service_display_eye_name(service_display_eye_t expression)
-{
-    uint32_t index = (uint32_t)expression;
-
-    if ((index >= g_eye_image_count) || (index >= (uint32_t)SERVICE_DISPLAY_EYE_COUNT))
+    for (index = 0U; index < SERVICE_DISPLAY_EYE_COUNT; index++)
     {
-        return "unknown";
+        uint32_t opening = service_display_eye_opening(&s_eyes[index], now_ms);
+
+        (void)service_display_draw_eye(index, opening);
     }
-    return g_eye_images[index].name;
 }

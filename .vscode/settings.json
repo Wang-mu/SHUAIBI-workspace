@@ -1,3 +1,6 @@
 {
-    "cmake.sourceDirectory": "${workspaceFolder}/Ports/Project/ESP-IDF"
+    "cmake.sourceDirectory": "${workspaceFolder}/Ports/Project/ESP-IDF",
+    "C_Cpp.default.compileCommands": [
+        "${workspaceFolder}/Ports/Project/ESP-IDF/build/compile_commands.json"
+    ]
 }

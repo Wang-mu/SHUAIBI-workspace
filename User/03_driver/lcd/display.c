@@ -1,9 +1,12 @@
 #include "display.h"
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
 #define DISPLAY_STAGE_PIXELS 128U
+#define DISPLAY_GLOW_CHUNK_PIXELS 128U
+#define DISPLAY_ELLIPSE_MAX_RADIUS 32767
 
 static uint8_t display_bpp(image_format_t format)
 {
@@ -104,6 +107,101 @@ static int32_t display_center_offset(int32_t outer, int32_t inner)
 static uint32_t display_ceil_div_u64(uint64_t numerator, uint64_t denominator)
 {
     return (uint32_t)((numerator + denominator - 1U) / denominator);
+}
+
+static int32_t display_ellipse_half_width(int32_t radius_x,
+                                          int32_t radius_y,
+                                          int64_t row_offset_y)
+{
+    uint64_t rx2;
+    uint64_t ry2;
+    int64_t dy_signed;
+    uint64_t dy;
+    uint64_t dy2;
+    int32_t low = 0;
+    int32_t high = radius_x;
+
+    if (row_offset_y <= -radius_y || row_offset_y >= radius_y)
+    {
+        return 0;
+    }
+
+    rx2 = (uint64_t)radius_x * (uint64_t)radius_x;
+    ry2 = (uint64_t)radius_y * (uint64_t)radius_y;
+    dy_signed = (row_offset_y * 2) + 1;
+    dy = (dy_signed < 0) ? (uint64_t)(-dy_signed) : (uint64_t)dy_signed;
+    dy2 = dy * dy;
+
+    while (low < high)
+    {
+        int32_t middle = (low + high + 1) / 2;
+        uint64_t dx = (uint64_t)(middle * 2 - 1);
+        uint64_t lhs = dx * dx * ry2 + dy2 * rx2;
+        uint64_t rhs = 4ULL * rx2 * ry2;
+
+        if (lhs <= rhs)
+        {
+            low = middle;
+        }
+        else
+        {
+            high = middle - 1;
+        }
+    }
+    return low;
+}
+
+static uint16_t display_rgb565_lerp(uint16_t from, uint16_t to, float amount)
+{
+    int32_t from_r = (int32_t)((from >> 11) & 0x1FU);
+    int32_t from_g = (int32_t)((from >> 5) & 0x3FU);
+    int32_t from_b = (int32_t)(from & 0x1FU);
+    int32_t to_r = (int32_t)((to >> 11) & 0x1FU);
+    int32_t to_g = (int32_t)((to >> 5) & 0x3FU);
+    int32_t to_b = (int32_t)(to & 0x1FU);
+    int32_t red;
+    int32_t green;
+    int32_t blue;
+
+    if (amount <= 0.0f)
+    {
+        return from;
+    }
+    if (amount >= 1.0f)
+    {
+        return to;
+    }
+
+    red = from_r + (int32_t)(((float)to_r - (float)from_r) * amount + 0.5f);
+    green = from_g + (int32_t)(((float)to_g - (float)from_g) * amount + 0.5f);
+    blue = from_b + (int32_t)(((float)to_b - (float)from_b) * amount + 0.5f);
+
+    if (red < 0)
+    {
+        red = 0;
+    }
+    else if (red > 31)
+    {
+        red = 31;
+    }
+    if (green < 0)
+    {
+        green = 0;
+    }
+    else if (green > 63)
+    {
+        green = 63;
+    }
+    if (blue < 0)
+    {
+        blue = 0;
+    }
+    else if (blue > 31)
+    {
+        blue = 31;
+    }
+
+    return (uint16_t)(((uint16_t)red << 11) | ((uint16_t)green << 5) | (uint16_t)blue);
 }
 
 static hal_status_t display_layout_image(const display_t *display,
@@ -503,6 +601,231 @@ hal_status_t display_fill_rect(display_t *display,
 
     return lcd_fill_rect(&display->lcd, (uint16_t)x0, (uint16_t)y0,
                          (uint16_t)(x1 - x0), (uint16_t)(y1 - y0), color);
+}
+
+hal_status_t display_fill_ellipse(display_t *display,
+                                  int32_t center_x,
+                                  int32_t center_y,
+                                  int32_t radius_x,
+                                  int32_t radius_y,
+                                  uint16_t color)
+{
+    int64_t y_begin;
+    int64_t y_end;
+    int64_t y;
+
+    if (display == NULL || display->initialized == 0U || radius_x <= 0 || radius_y <= 0)
+    {
+        return HAL_STATUS_INVALID_ARGUMENT;
+    }
+
+    if (radius_x > DISPLAY_ELLIPSE_MAX_RADIUS)
+    {
+        radius_x = DISPLAY_ELLIPSE_MAX_RADIUS;
+    }
+    if (radius_y > DISPLAY_ELLIPSE_MAX_RADIUS)
+    {
+        radius_y = DISPLAY_ELLIPSE_MAX_RADIUS;
+    }
+
+    y_begin = (int64_t)center_y - radius_y;
+    y_end = (int64_t)center_y + radius_y;
+    if (y_begin < 0)
+    {
+        y_begin = 0;
+    }
+    if (y_end > display->height)
+    {
+        y_end = display->height;
+    }
+
+    for (y = y_begin; y < y_end; y++)
+    {
+        int32_t half_width = display_ellipse_half_width(radius_x, radius_y,
+                                                        y - (int64_t)center_y);
+        hal_status_t status;
+
+        if (half_width <= 0)
+        {
+            continue;
+        }
+
+        status = display_fill_rect(display, center_x - half_width, (int32_t)y,
+                                   half_width * 2, 1, color);
+        if (status != HAL_STATUS_OK)
+        {
+            return status;
+        }
+    }
+
+    return HAL_STATUS_OK;
+}
+
+hal_status_t display_fill_circle(display_t *display,
+                                 int32_t center_x,
+                                 int32_t center_y,
+                                 int32_t radius,
+                                 uint16_t color)
+{
+    if (radius <= 0)
+    {
+        return HAL_STATUS_INVALID_ARGUMENT;
+    }
+
+    return display_fill_ellipse(display, center_x, center_y, radius, radius, color);
+}
+
+hal_status_t display_fill_glow_ellipse(display_t *display,
+                                       const display_glow_ellipse_t *ellipse)
+{
+    uint16_t pixels[DISPLAY_GLOW_CHUNK_PIXELS];
+    int64_t raw_x0;
+    int64_t raw_y0;
+    int64_t raw_x1;
+    int64_t raw_y1;
+    int64_t clip_x0;
+    int64_t clip_y0;
+    int64_t clip_x1;
+    int64_t clip_y1;
+    uint16_t window_x;
+    uint16_t window_y;
+    uint16_t window_width;
+    uint16_t window_height;
+    float cx_f;
+    float cy_f;
+    float rx_f;
+    float ry_f;
+    float glow_f;
+    float inv_rx2;
+    float inv_ry2;
+    uint32_t buffer_count = 0U;
+    hal_status_t status;
+    int32_t y;
+
+    if (display == NULL || display->initialized == 0U || ellipse == NULL ||
+        ellipse->radius_x <= 0 || ellipse->radius_y <= 0 || ellipse->glow_width < 0 ||
+        ellipse->radius_x > DISPLAY_ELLIPSE_MAX_RADIUS ||
+        ellipse->radius_y > DISPLAY_ELLIPSE_MAX_RADIUS ||
+        ellipse->glow_width > DISPLAY_ELLIPSE_MAX_RADIUS)
+    {
+        return HAL_STATUS_INVALID_ARGUMENT;
+    }
+
+    raw_x0 = (int64_t)ellipse->center_x - ellipse->radius_x - ellipse->glow_width;
+    raw_y0 = (int64_t)ellipse->center_y - ellipse->radius_y - ellipse->glow_width;
+    raw_x1 = (int64_t)ellipse->center_x + ellipse->radius_x + ellipse->glow_width;
+    raw_y1 = (int64_t)ellipse->center_y + ellipse->radius_y + ellipse->glow_width;
+    clip_x0 = (raw_x0 < 0) ? 0 : raw_x0;
+    clip_y0 = (raw_y0 < 0) ? 0 : raw_y0;
+    clip_x1 = (raw_x1 > display->width) ? display->width : raw_x1;
+    clip_y1 = (raw_y1 > display->height) ? display->height : raw_y1;
+    if (clip_x0 >= clip_x1 || clip_y0 >= clip_y1)
+    {
+        return HAL_STATUS_OK;
+    }
+
+    window_x = (uint16_t)clip_x0;
+    window_y = (uint16_t)clip_y0;
+    window_width = (uint16_t)(clip_x1 - clip_x0);
+    window_height = (uint16_t)(clip_y1 - clip_y0);
+
+    status = lcd_begin_write(&display->lcd, window_x, window_y,
+                             window_width, window_height);
+    if (status != HAL_STATUS_OK)
+    {
+        return status;
+    }
+
+    cx_f = (float)ellipse->center_x;
+    cy_f = (float)ellipse->center_y;
+    rx_f = (float)ellipse->radius_x;
+    ry_f = (float)ellipse->radius_y;
+    glow_f = (float)ellipse->glow_width;
+    inv_rx2 = 1.0f / (rx_f * rx_f);
+    inv_ry2 = 1.0f / (ry_f * ry_f);
+
+    for (y = (int32_t)clip_y0; (y < (int32_t)clip_y1) && (status == HAL_STATUS_OK); y++)
+    {
+        float dy = ((float)y + 0.5f) - cy_f;
+        float dy2 = dy * dy;
+        float row_q = dy2 * inv_ry2;
+        float row_gradient_y = dy * inv_ry2;
+        int32_t x;
+
+        for (x = (int32_t)clip_x0; x < (int32_t)clip_x1; x++)
+        {
+            float dx = ((float)x + 0.5f) - cx_f;
+            float q = dx * dx * inv_rx2 + row_q;
+            float gradient_x = dx * inv_rx2;
+            float gradient_length = sqrtf(gradient_x * gradient_x +
+                                          row_gradient_y * row_gradient_y);
+            float distance = (gradient_length > 1e-5f)
+                                 ? ((q - 1.0f) / (2.0f * gradient_length))
+                                 : -1024.0f;
+            float core_alpha = 0.5f - distance;
+            float glow_alpha = 0.0f;
+            uint16_t color = ellipse->background_color;
+
+            if (ellipse->glow_width > 0)
+            {
+                float fade = 1.0f + distance / glow_f;
+
+                if (fade >= 1.0f)
+                {
+                    glow_alpha = 1.0f;
+                }
+                else if (fade > 0.0f)
+                {
+                    glow_alpha = fade * fade * (3.0f - 2.0f * fade);
+                }
+            }
+
+            if (core_alpha < 0.0f)
+            {
+                core_alpha = 0.0f;
+            }
+            else if (core_alpha > 1.0f)
+            {
+                core_alpha = 1.0f;
+            }
+
+            if (glow_alpha > 0.0f)
+            {
+                color = display_rgb565_lerp(ellipse->background_color,
+                                            ellipse->glow_color, glow_alpha);
+            }
+            if (core_alpha > 0.0f)
+            {
+                color = display_rgb565_lerp(color, ellipse->core_color, core_alpha);
+            }
+
+            pixels[buffer_count++] = color;
+            if (buffer_count >= DISPLAY_GLOW_CHUNK_PIXELS)
+            {
+                status = lcd_write_rgb565(&display->lcd, pixels, buffer_count);
+                buffer_count = 0U;
+                if (status != HAL_STATUS_OK)
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    if (status == HAL_STATUS_OK && buffer_count > 0U)
+    {
+        status = lcd_write_rgb565(&display->lcd, pixels, buffer_count);
+    }
+
+    {
+        hal_status_t end_status = lcd_end_write(&display->lcd);
+
+        if (status == HAL_STATUS_OK)
+        {
+            status = end_status;
+        }
+    }
+    return status;
 }
 
 hal_status_t display_draw_image(display_t *display,

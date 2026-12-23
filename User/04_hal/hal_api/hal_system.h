@@ -16,8 +16,7 @@
 
 typedef void (*hal_systick_hook_t)(void);
 
-void     hal_nvic_init(uint8_t priority_group); /* NVIC 优先级分组初始化（0~4） */
-void     hal_systick_init(void);    /* 系统时基初始化（1ms tick） */
+void     hal_system_init(void);    /* 平台中断与时基初始化 */
 uint32_t hal_get_tick(void);        /* 系统毫秒计数 */
 void     hal_delay_ms(uint32_t ms); /* 毫秒级阻塞延时（依赖 RTOS 调度） */
 

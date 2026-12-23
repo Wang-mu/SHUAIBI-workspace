@@ -1,5 +1,7 @@
 # ESP-IDF 生成物
 **/build/
+!Ports/tools/build/
+Ports/tools/build/logs/
 **/Down/
 **/sdkconfig
 **/sdkconfig.old

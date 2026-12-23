@@ -5,7 +5,6 @@
 void app_entry(void)
 {
     sys_init();
-    app_init();
     app_start();
 }
 

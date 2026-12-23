@@ -8,9 +8,9 @@
 Template/
 ├─ User/                           # 所有项目代码
 │  ├─ 00_app/                      # main.c、业务入口、应用调度
-│  ├─ 01_service/                  # 服务层（LED 自检、显示服务）
+│  ├─ 01_service/                  # 服务层（LED 自检、显示、时基、业务串口）
 │  ├─ 02_board/                    # board.h（引脚映射占位）
-│  ├─ 03_driver/                   # 外设驱动层（LED、LCD、通用显示/动画）
+│  ├─ 03_driver/                   # 外设驱动层（LED、LCD、Timer、UART）
 │  ├─ 04_hal/
 │  │  ├─ hal_api/                  # HAL 公共接口
 │  │  └─ impl_esp32/               # ESP32 HAL 实现
@@ -21,6 +21,7 @@ Template/
 │  ├─ Project/ESP-IDF/             # 构建入口，类似 STM32 的 Project/MDK-ARM
 │  │  ├─ CMakeLists.txt            # ESP-IDF 工程入口
 │  │  ├─ main/CMakeLists.txt       # 收集 User/ 源文件
+│  │  ├─ partitions.csv            # 4MB Flash 双 OTA 分区
 │  │  └─ sdkconfig.defaults        # ESP-IDF 默认配置
 │  ├─ vendor/                      # 厂商依赖：ESP-IDF SDK 和工具链
 │  └─ tools/                       # ESP32 编译、烧录脚本
@@ -38,8 +39,8 @@ Template/
 
 本工程保留完整分层框架（app / service / board / driver / hal / system / osal / components / Ports），并保留一个 LED demo 作为分层示范。
 
-- 删除内容：`User/03_driver/` 下除 `led` 外的旧驱动（encoder、key、timer、uart、wifi_native）及对应业务代码。
-- 保留 demo：`app.c` 只负责启动和调度 `service_selftest` 和 `service_display`；`service_selftest` 通过 LED 验证外设，`service_display` 负责屏幕显示业务。调用链固定为 `App -> Service -> Driver -> HAL`。
+- 驱动内容：`User/03_driver/` 保留 `led`、`lcd`、`timer`、`uart`、`flash`；旧工程业务函数尚未迁入，控制类业务在 `app_ctrl_process()` 预留落点。
+- 保留 demo：`app.c` 只负责启动和调度 `service_selftest`、`service_display`、`service_link`、`service_ota` 和 `service_uart`；`service_selftest` 通过 LED 验证外设，`service_display` 负责屏幕显示业务。调用链固定为 `App -> Service -> Driver -> HAL`。
 - 配置已分界：应用参数放在 `app_config.h`，服务周期放在对应服务的配置头文件，板级引脚映射放在 `02_board/board.h`。
 - 恢复旧代码：驱动文件和外设业务都在 git 提交 `995907f` 里，需要时用 `git show 995907f:<文件路径>` 查看或 `git restore --source=995907f -- <路径>` 恢复。
 - 点灯自检程序（临时定位板载 LED 引脚用）已归档到 `D:\Projects\_归档\点灯测试_GPIO扫描_20261212`。
@@ -50,15 +51,15 @@ Template/
 显示子系统统一放在 `User/03_driver/lcd/`，内部再分职责：
 
 - `lcd.c/.h`：面板控制器层，负责 SPI/GPIO、初始化表、显存窗口和 RGB565 字节序。
-- `display.c/.h`：通用显示层，业务只操作 `image_t` 和 `display_draw_image_ex()`。
+- `display.c/.h`：通用显示层，支持图片绘制以及矩形、圆、椭圆、柔光椭圆等程序化图形绘制。
 - `animation.c/.h`：帧动画播放器，业务操作 `animation_player_*()`。
 
-屏幕业务放在 `User/01_service/service_display/`：当前负责初始化屏幕并显示 `User/07_components/image_assets/` 中内置的 8 种黑底青色胶囊风桌宠眼睛表情（普通、半睁、闭眼、开心、惊讶、生气、困倦、爱心），后续图片和动图业务接口也放在这里。图片作为纯静态资源放在组件层，不依赖 LCD 驱动；App 只调用 `service_display`，不直接接触显示驱动。
+屏幕业务放在 `User/01_service/service_display/`：通过图形 API 实时绘制 Eilik 风格机器人眼睛，包括黑色圆形脸、青蓝色柔光椭圆眼。左右眼拥有各自独立的眨眼节奏、轻微视线游移和最小错开时间，不会总是同步动作。App 只调用 `service_display`，不直接接触显示驱动。
 
-- 默认由 `service_display_process(now_ms)` 自动播放“眨眼过渡 + 表情展示”循环：普通眼保持 `SERVICE_DISPLAY_FRAME_MS`，半闭和闭眼过渡分别保持 `SERVICE_DISPLAY_BLINK_HALF_MS`、`SERVICE_DISPLAY_BLINK_CLOSED_MS`；把 `SERVICE_DISPLAY_AUTO_CYCLE` 设为 `0` 可关闭自动播放。
-- 初始化时只清屏一次；后续表情图片完整覆盖同一显示区域，不再每帧整屏清屏，减少闪烁和刷屏时间。
-- 要固定显示某个表情，调用 `service_display_show_eye_expression(SERVICE_DISPLAY_EYE_HAPPY)`（或对应枚举）；`service_display_eye_count()` 和 `service_display_eye_name()` 可用于查询表情列表。
-- 表情图片使用与屏幕无关的 `image_t` 传给 `display_draw_image_ex()`，缩放和居中由通用显示层按屏幕尺寸处理，换分辨率时不需要修改表情图片文件。
+- 初始化时清屏并绘制一次脸部和睁眼；后续主循环调用 `service_display_process(now_ms)`，只在某只眼的形状或位置变化时局部重绘该眼，不整屏刷。
+- 当前眼睛完全由代码实时生成，不使用图片素材、精灵图或帧图片切换；颜色、尺寸、眨眼间隔、眨眼时长和游移范围集中在 `service_display_config.h`。
+- 所有参考尺寸以短边 240 像素为基准，初始化时按实际屏幕短边等比缩放，换分辨率时无需修改绘制代码。
+- `service_display_show_eye()` 可把两只眼重置到正面睁眼并重新开始独立动画。`User/07_components/image_assets/` 保留给后续真正的静态图片素材，当前程序化眼睛不依赖它。
 
 换屏幕时只改 `User/02_board/board.h`：
 
@@ -79,11 +80,22 @@ Template/
 
 当前只处理已经解码好的像素数据，未集成 PNG/JPEG/GIF 文件解码器。以后接入解码器时，把解码出的帧转换为 `image_t` 后交给动画播放器即可，底层 LCD 驱动不需要改动。
 
+## 时基、定时器与业务串口
+
+- ESP-IDF 下 1ms 时基由 FreeRTOS tick 提供（`CONFIG_FREERTOS_HZ=1000`），统一经 `osal_get_tick_ms()` 读取；不再另设硬件定时器产生 tick，也不按经过的 tick 逐个回放业务槽位。
+- 周期业务统一用 `process(now_ms)` 时间戳比较：`app.c` 的 `app_period_elapsed()` 只把相位推进到当前周期，落后超过一个周期就丢弃过期相位（不做补偿回放，避免采样/积分业务在同一时刻执行多次）；控制类业务的落点为 `app_ctrl_process()`，周期配置在 `app_config.h` 的 `APP_CTRL_POLL_MS`。
+- ESP-IDF 强制启用 FreeRTOS。主任务 `app`（优先级 5）先注册看门狗再初始化服务，并按 1ms 目标周期运行控制逻辑。控制回调当前留空，实际周期受调度和 Flash 操作影响。
+- `display`（优先级 2）每 10ms 处理 LED 自检和显示，`comm`（优先级 4）每 2ms 处理链路和 OTA，每轮最多读取 128 字节。三个任务各自注册并喂任务看门狗。裸机端口继续在主循环中轮询。
+- OTA 需要先完成握手，发送端应等上一帧 ACK 后再发下一帧。失联会中止写入，重新握手后从 BEGIN 重试。4MB Flash 使用 `partitions.csv` 中的双 OTA 分区，单个镜像上限为 `0x1E0000` 字节。旧单应用工程须确认当前配置启用自定义分区和回滚，首次迁移需连同引导程序、分区表和应用完整烧录。
+- 业务串口由 `User/01_service/service_uart/` 封装，底层是 `User/03_driver/uart/` 的 1024 字节接收环形缓冲；默认使用 UART1：TX=GPIO17、RX=GPIO18、115200 8N1。
+- 接 USB-TTL 时要交叉接线：模块 TXD 接 GPIO18，模块 RXD 接 GPIO17，GND 与开发板共地。初始化成功后业务串口会发送 `ESP32 UART ready\r\n`。
+- UART0（GPIO43/44）保留给日志和烧录控制台。实际接线不同或需要换串口时，只改 `User/02_board/board.h` 中的 `BOARD_UART_APP_*` 宏。
+
 ## 分层边界
 
 - `User/`：所有自己写的代码，包括应用、服务、驱动、板级配置、HAL 实现、OS 适配和公共组件。
 - `Ports/vendor/`：只放厂商依赖。`esp-idf/` 和 `tools/` 是指向本机安装目录的 Windows 目录联接，不复制 SDK。
-- `Ports/Project/ESP-IDF/`：只放 ESP-IDF 构建入口和 `sdkconfig.defaults`。
+- `Ports/Project/ESP-IDF/`：放置 ESP-IDF 构建入口、分区表和默认配置。
 - `Ports/tools/`：只放 ESP32 专用编译、烧录脚本。
 - OS 差异只放在 `User/06_os/osal/`：应用统一用 `osal_run()` 启动，主循环不写 `#if OSAL_USE_RTOS`。
 
